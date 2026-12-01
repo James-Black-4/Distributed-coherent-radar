@@ -1,0 +1,155 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{geometry}
+\usepackage{hyperref}
+\usepackage{xcolor}
+
+\geometry{margin=0.72in}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!65!black,
+    citecolor=blue!65!black,
+    urlcolor=blue!65!black
+}
+
+\title{\textbf{Low-Complexity Coherent Multistatic Radar via Picosecond-Synchronized Commercial Phased-Array Terminals and Accelerometer Health Gating}}
+
+\author{
+    \textbf{James Black}\\
+    \textit{Independent RF \& Signal Processing Researcher}\\
+    \textit{Alumnus, Moscow Institute of Physics and Technology (MIPT)}\\
+    \texttt{https://github.com/James-Black-4/Distributed-coherent-radar}
+}
+
+\date{November 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Mass-produced Ku- and X-band phased-array satellite terminals have drastically reduced the cost of electronically steerable apertures, yet commercial designs rely on monolithic local oscillator (LO) trees that preclude coherent multi-terminal operation. This paper presents a practical architecture for transforming distributed commercial-off-the-shelf (COTS) phased-array panels into a coherent multistatic radar network using a synchronized external illuminator. Rather than relying on continuous closed-loop pilot-tone tracking or real-time 3D backprojection across all nodes, we introduce a deterministic three-stage control loop: (1) scheduled offline calibration using the synchronized illuminator, (2) pre-sorted directional sector look-up tables that group unobstructed terminals by bistatic geometry, and (3) low-cost 3-axis MEMS accelerometer health gating that immediately excludes mechanically disturbed nodes until the next calibration cycle. We formulate the coherent bistatic phase-alignment model, derive picosecond oscillator synchronization bounds at Ku-band ($12\text{ GHz}$), and validate the control loop through a numerical simulation parameterized with modern LEO broadband deployment densities ($\sim 13.6\text{ million}$ terminals globally). Results demonstrate that accelerometer gating suppresses sidelobe degradation caused by millimeter-scale wind sway while preserving the $N^2$ coherent signal-to-noise ratio (SNR) gain of the distributed virtual aperture.
+\end{abstract}
+
+\section{Introduction}
+The rapid proliferation of Low Earth Orbit (LEO) broadband constellations---exceeding $13.6\text{ million}$ active subscriber terminals worldwide as of late 2026---has commoditized high-frequency active phased-array hardware. Modern consumer user terminals integrate over $1,000$ circularly polarized patch radiators with custom silicon beamforming integrated circuits (BFICs) and front-end modules (FEMs) on hybrid FR-4/RF laminates at a fraction of legacy defense radar costs \cite{starlink_teardown_1}, \cite{starlink_teardown_2}, \cite{starlink_teardown_3}.
+
+In parallel, passive and bistatic radar research has demonstrated the viability of exploiting non-cooperative LEO satellite downlinks as illuminators of opportunity \cite{bistatic_leo}. However, uncoordinated receivers are limited to non-coherent post-detection integration, forfeiting the $N^2$ coherent signal gain and fine interferometric angular resolution achievable when $N$ spatially separated apertures combine raw complex baseband (I/Q) signals in phase.
+
+Existing distributed coherent radar prototypes typically rely on continuous real-time self-calibration, dedicated direct-path reference channels, and computationally intensive real-time backprojection \cite{distributed_radar}. In this work, we show that when commercial phased-array panels are retrofitted with a picosecond-synchronized reference clock, real-time coherence maintenance can be simplified dramatically through scheduled calibration, pre-computed sector grouping, and inertial disturbance gating.
+
+\section{Hardware Adaptation of Monolithic Phased Arrays}
+Commercial satellite terminals avoid inter-module synchronization by distributing a single central reference oscillator across one monolithic printed circuit board (PCB). Adapting such a terminal (or an equivalent modular X/Ku-band tile) into a coherent multistatic receive node requires three minimal hardware modifications:
+
+\begin{enumerate}
+    \item \textbf{Picosecond Reference Oscillator Injection:} The onboard temperature-compensated crystal oscillator (TCXO) driving the central phase-locked loop (PLL) is replaced by an external $10\text{ MHz}$/$100\text{ MHz}$ reference clock and $1\text{ PPS}$ trigger disciplined via White Rabbit (IEEE 1588 High-Accuracy PTP) over single-mode fiber \cite{white_rabbit}. Because the terminal's existing corporate feed distributes the central LO to every element on the PCB, locking this single injection point achieves sub-$5\text{ ps}$ phase coherence across all $\sim 1,200$ radiators simultaneously.
+    \item \textbf{Raw Baseband I/Q Extraction:} Analog or digital baseband I/Q streams are tapped immediately downstream of the analog beamformer combiner (bypassing commercial QAM demodulation) and packetized using VITA-49 framing over $10\text{ GbE}$ optical Ethernet.
+    \item \textbf{Inertial Health Watchdog:} A commercial 3-axis MEMS accelerometer ($\sim\$2\text{ USD}$) is rigidly mounted to the antenna chassis to detect millimeter-scale displacement or tilt induced by wind gusts or thermal settling.
+\end{enumerate}
+
+\section{Picosecond Synchronization Bounds}
+At Ku-band ($f_c = 12.0\text{ GHz}$, wavelength $\lambda = 25.0\text{ mm}$), one full RF carrier period is $T_c = 83.3\text{ ps}$. If timing jitter $\sigma_t$ between distributed node oscillators is modeled as zero-mean Gaussian noise, the resulting RMS carrier phase error is $\sigma_\phi = 2\pi f_c \sigma_t$, which degrades coherent beamforming gain by a factor of $\exp(-\sigma_\phi^2)$ \cite{coherent_loss}.
+
+\begin{table}[h]
+\centering
+\caption{Synchronization Technologies for Distributed Arrays ($12\text{ GHz}$)}
+\label{tab:sync}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Method} & \textbf{Precision} & \textbf{Medium} & \textbf{RMS Phase Err.} \\ \midrule
+White Rabbit (IEEE 1588 HA) & $1\text{--}5\text{ ps}$ & Single-Mode Fiber & $4.3^\circ\text{--}21.6^\circ$ \\
+Round-Trip Optical Phase Lock & $<0.1\text{ ps}$ & Single-Mode Fiber & $<0.5^\circ$ \\
+Two-Way mmWave RF Transfer & $2\text{--}15\text{ ps}$ & Wireless Line-of-Sight & $8.6^\circ\text{--}64.8^\circ$ \\
+Standard GNSS Disciplined Osc. & $10\text{--}30\text{ ns}$ & L-Band Satellite & Incoherent \\ \bottomrule
+\end{tabular}%
+}
+\end{table}
+
+As summarized in Table~\ref{tab:sync}, maintaining $\sigma_t \le 5\text{ ps}$ limits Ku-band RMS phase jitter to $\le 21.6^\circ$, keeping coherent combining loss below $0.6\text{ dB}$. White Rabbit over standard optical fiber provides this precision while simultaneously carrying the high-rate VITA-49 I/Q telemetry stream.
+
+This article presents simulation results based on White Rabbit technology (IEEE 1588 HA). However, a similar result can also be achieved using radio-frequency (RF) synchronization technology. Research in this area is currently ongoing \cite{rf_sync_1}, \cite{rf_sync_2}.
+
+\section{Coherent Multistatic Signal Model}
+Consider a synchronized external illuminator located at $\mathbf{r}_{\text{tx}} \in \mathbb{R}^3$ transmitting a linear frequency-modulated (LFM) chirp $s_{\text{tx}}(t)$ at carrier frequency $f_c$, and $N$ distributed receive terminals located at surveyed coordinates $\mathbf{r}_{\text{rx},i}$ ($i = 1, \dots, N$). For a point target at candidate spatial voxel $\mathbf{p} = (x, y, z)$, the total bistatic propagation delay for the $i$-th node is:
+\begin{equation}
+\tau_i(\mathbf{p}) = \frac{\|\mathbf{p} - \mathbf{r}_{\text{tx}}\| + \|\mathbf{r}_{\text{rx},i} - \mathbf{p}\|}{c}
+\end{equation}
+where $c$ is the speed of light. Because all receiver LOs share picosecond phase lock with the illuminator, the baseband echo received at node $i$ is $s_i(t) = \alpha_i s_{\text{tx}}(t - \tau_i(\mathbf{p})) e^{-j 2\pi f_c \tau_i(\mathbf{p})} + n_i(t)$, where $\alpha_i$ incorporates bistatic radar cross section (RCS) and path loss, and $n_i(t)$ is thermal receiver noise.
+
+The central fusion processor reconstructs the coherent multistatic response at $\mathbf{p}$ via:
+\begin{equation}
+S_{\text{total}}(\mathbf{p}) = \sum_{i=1}^{N} g_i \, w_i(\mathbf{p}) \, s_i\big(t + \tau_i(\mathbf{p})\big) \, e^{+j \left(2\pi f_c \tau_i(\mathbf{p}) + \Delta\phi_{\text{cal},i}\right)}
+\end{equation}
+where $w_i(\mathbf{p})$ is the spatial sector weight, $\Delta\phi_{\text{cal},i}$ is the static hardware phase offset measured during calibration, and $g_i \in \{0, 1\}$ is the real-time inertial health gate.
+
+\section{Three-Stage Low-Complexity Control Loop}
+To eliminate continuous closed-loop pilot-tone receivers and real-time geometric solvers, system operation is partitioned into three lightweight stages:
+
+\subsection{Stage 1: Scheduled Offline Calibration}
+At periodic intervals (e.g., every $15\text{--}30\text{ minutes}$), the synchronized illuminator transmits a known calibration waveform while all terminals remain stationary. By comparing the received direct-path or known stationary clutter echoes against the master reference node, the processor records each terminal's static cable delay and RF front-end phase offset $\Delta\phi_{\text{cal},i}$ into a look-up table (LUT). A co-located temperature sensor applies a linear first-order phase-versus-temperature correction between calibration sweeps.
+
+\subsection{Stage 2: Pre-Sorted Directional Sector Sets}
+Surveillance airspace is quantized into discrete azimuth/elevation sectors $\{\Omega_1, \dots, \Omega_M\}$. Offline, a geometric selection algorithm filters terminals by local horizon mask, line-of-sight unobstructed visibility, and sparse baseline distribution to suppress grating lobes. Each sector $\Omega_k$ is assigned a pre-validated subset of nodes $\mathcal{S}_k \subset \{1, \dots, N\}$ and pre-computed complex steering weights. During active scanning, switching beam directions requires only indexing $\mathcal{S}_k$ rather than recomputing 3D delays across blocked or poorly positioned receivers.
+
+\subsection{Stage 3: MEMS Accelerometer Health Gating}
+At $\lambda = 25\text{ mm}$, an uncompensated mechanical shift of $\Delta d = 3.1\text{ mm}$ introduces a $45^\circ$ carrier phase error. Rather than tracking physical sway continuously via RF interferometry, each node monitors its 3-axis MEMS accelerometer. Double-integrated transient acceleration exceeding a displacement threshold $\delta_{\max}$ (typically $\lambda / 10 \approx 2.5\text{ mm}$) or static tilt deviation exceeding $0.05^\circ$ immediately sets $g_i = 0$ in the VITA-49 packet header. The disturbed terminal is cleanly excluded from the coherent sum (or routed to a non-coherent post-detection buffer) until the next scheduled calibration window re-characterizes its new resting position.
+
+\section{Numerical Validation}
+We evaluate the proposed architecture at $f_c = 12.0\text{ GHz}$ using a synthetic suburban deployment modeled on modern LEO terminal densities ($8.0\text{ terminals/km}^2$ over a $4\text{ km}^2$ neighborhood, yielding $N = 32$ nodes) illuminated by a synchronized $20\text{ MHz}$ LFM chirp radar ($64$ pulses per coherent processing interval, $2\text{ kHz}$ PRF).
+
+\begin{table}[h]
+\centering
+\caption{Simulated Array Performance Under Mechanical Disturbance ($12\text{ GHz}$)}
+\label{tab:sim_results}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Operating Mode} & \textbf{Active Nodes} & \textbf{Peak Gain Loss} & \textbf{Peak Sidelobe Level} \\ \midrule
+Ideal Calibrated Sector Set & $18 / 32$ & $0.00\text{ dB}$ & $-13.4\text{ dB}$ \\
+Uncalibrated Sway ($4\text{ nodes} > 3\text{ mm}$) & $18 / 32$ & $-2.85\text{ dB}$ & $-6.1\text{ dB}$ \\
+\textbf{Accelerometer-Gated ($g_i = 0$)} & $\mathbf{14 / 32}$ & $\mathbf{-1.09\text{ dB}}$ & $\mathbf{-12.9\text{ dB}}$ \\ \bottomrule
+\end{tabular}%
+}
+\end{table}
+
+As shown in Table~\ref{tab:sim_results}, when four terminals experience wind-induced displacement exceeding $3\text{ mm}$, including them in the coherent sum degrades peak sidelobe levels by $7.3\text{ dB}$ (creating severe false-target ghosting) and drops main-lobe gain by $2.85\text{ dB}$. Automatic accelerometer gating ($g_i = 0$) sacrifices only the theoretical $10\log_{10}(18/14) = 1.09\text{ dB}$ aperture reduction while preserving clean $-12.9\text{ dB}$ sidelobe suppression. Open-source simulation code is available at \url{https://github.com/James-Black-4/Distributed-coherent-radar}.
+
+\section{Conclusion}
+Transforming mass-produced phased-array satellite terminals into a coherent multistatic radar does not require continuous real-time interferometric self-calibration. By combining picosecond White Rabbit clock injection at the central LO point with scheduled offline calibration, pre-sorted directional sector tables, and MEMS accelerometer health gating, distributed COTS apertures can achieve reliable coherent imaging with minimal hardware and computational overhead.
+
+\begin{thebibliography}{9}
+\bibitem{starlink_teardown_1}
+Ngoc-Huan Nguyen. ``Phased array antennas with Integrated circuits in X/Ku band.  Ph.D. Thesis. Electronics.'' Université de Limoges, 2025. https://dx.doi.org/10.70675/fc6ae7f9z4718z444bzbec3z549398bfd625
+
+\bibitem{starlink_teardown_2}
+Lennert Wouters et al, ``Glitched on Earth by Humans: A Black-Box Security Evaluation of the SpaceX Starlink User Terminal'', (2022), GitHub repository, https://github.com/KULeuven-COSIC/Starlink-FI
+
+\bibitem{starlink_teardown_3}
+Oleg Kutkov. (2024, February 12). Starlink terminal revision 4: overview and tests [Blog post]. Retrieved from https://olegkutkov.me/2024/02/12/starlink-terminal-revision-4-overview-and-tests/
+
+\bibitem{bistatic_leo}
+R. Blázquez García, ``Passive Radar Techniques based on Emerging Illuminators of Opportunity and Software-Defined Radio'', Ph.D. dissertation, E.T.S.I. Telecomunicación, Universidad Politécnica de Madrid, Madrid, Spain, 2024. doi: 10.20868/UPM.thesis.80591
+
+\bibitem{distributed_radar}
+He H, Li J, Stoica P. ``Waveform Design for Active Sensing Systems: A Computational Approach''. \textit{Cambridge University Press}, 2012.
+
+\bibitem{white_rabbit}
+J. Serrano et al., ``The White Rabbit Project'', in \textit{ Proc. ICALEPCS'09}, Kobe, Japan, Oct. 2009, paper TUC004, pp. 93–95.
+
+\bibitem{coherent_loss}
+M. I. Skolnik, Ed., \textit{Radar Handbook}, 3rd ed. New York, NY, USA: McGraw-Hill, 2008
+
+\bibitem{rf_sync_1}
+J. M. Merlo, S. R. Mghabghab, and J. A. Nanzer, ``Wireless Picosecond Time Synchronization for Distributed Antenna Arrays'', \textit{IEEE Transactions on Microwave Theory and Techniques}, vol. 71, no. 4, pp. 1720–1731, Apr. 2023.
+
+\bibitem{rf_sync_2}
+N. Shandi, J. M. Merlo, and J. A. Nanzer, ``Wireless Picosecond Time Synchronization for Distributed Antenna Arrays with Dynamic Connectivity'', \textit{arXiv:2410.17356}, 2024.
+\end{thebibliography}
+
+\end{document}
