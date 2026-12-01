@@ -55,7 +55,7 @@ pip install -r requirements.txt
 
 ### 2. Run the Simulation
 ```bash
-python distributed_radar_sim.py
+distributed_radar_sim_overall_perf.py
 ```
 
 On first run, the script generates a sample `nodes_positions.csv` file parameterized by realistic LEO broadband terminal densities (`rural`, `suburban`, or `urban_fringe`), computes directional sector sets, simulates a 64-pulse $20\text{ MHz}$ LFM chirp dwell, and outputs comparative azimuth beam patterns and 2D Range-Doppler maps.
