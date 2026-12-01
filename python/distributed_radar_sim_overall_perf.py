@@ -1,11 +1,11 @@
 """
-Distributed Coherent Phased-Array Radar Simulation
+Distributed Coherent Phased-Array Radar Simulation (v5)
 -----------------------------------------------------
 Models a 12 GHz (Ku-band) bistatic/multistatic coherent radar network built from
 picosecond-synchronized COTS phased-array user terminals (e.g., modified LEO
 satellite dishes) paired with a synchronized external illuminator.
 
-Key Features in v3:
+Fixes & Improvements in v5:
 1. Empirical Terminal Density Modeling: Parameterized using late-2026 global LEO
    constellation adoption data (~13.6 million active subscribers worldwide across
    155+ markets), allowing realistic terminal spatial densities by environment
@@ -19,6 +19,14 @@ Key Features in v3:
      mechanical displacement > 0.5 mm until next calibration).
 4. 2D Bistatic Range-Doppler Processing: 64-pulse, 20 MHz LFM chirp dwell with
    matched-filter pulse compression and Hann-windowed Doppler FFT.
+5. Unambiguous Physical Axes: Uses a 10 kHz PRF (unambiguous velocity +/- 62.5 m/s
+   at 12 GHz) with physical Range (km) and Radial Velocity (m/s) axes zoomed
+   directly onto the target window (29.5 - 30.5 km, +10 to +45 m/s).
+6. Calibrated Unclipped SNR: Scales single-node echo power so the MEMS-gated
+   target peaks around ~19 dB SNR while the ungated disturbed array drops by
+   ~3.7-6 dB, avoiding colorbar saturation.
+7. 1D Doppler Profile Slice: Plots a direct 1D Doppler cut through the 30.0 km
+   target range bin to compare peak SNR and noise floor quantitatively.
 """
 
 import os
@@ -123,8 +131,8 @@ def simulate_mems_disturbances(sector_nodes, disturbed_fraction=0.25, threshold_
 
     for idx, node in enumerate(sector_nodes):
         if idx in disturbed_indices:
-            # Wind gust or tripod shift: 2.0 mm to 8.0 mm mechanical displacement
-            shift_vec = rng.uniform(0.002, 0.008, size=3) * rng.choice([-1, 1], size=3)
+            # Wind gust or tripod shift: 3.0 mm to 9.0 mm mechanical displacement
+            shift_vec = rng.uniform(0.003, 0.009, size=3) * rng.choice([-1, 1], size=3)
             disp_mm = np.linalg.norm(shift_vec) * 1000.0
         else:
             # Normal thermal/micro-vibration noise: < 0.15 mm
@@ -142,8 +150,8 @@ def simulate_mems_disturbances(sector_nodes, disturbed_fraction=0.25, threshold_
 # 4. AZIMUTH BEAM PATTERN & 2D BISTATIC RANGE-DOPPLER SIMULATION
 # ==============================================================================
 def compute_azimuth_pattern(sector_nodes, target_az_deg, target_range_m=30_000.0, use_mems_gating=True):
-    """Computes coherent bistatic array factor across azimuth angles."""
-    az_grid = np.linspace(-15.0, 15.0, 1201)
+    """Computes Output Array SNR Gain (dB) across a zoomed main-lobe grid."""
+    az_grid = np.linspace(target_az_deg - 0.015, target_az_deg + 0.015, 2001)
     tx_pos = np.array([-15_000.0, -20_000.0, 50.0])  # Synchronized illuminator
 
     # Nominal steering target position
@@ -158,6 +166,7 @@ def compute_azimuth_pattern(sector_nodes, target_az_deg, target_range_m=30_000.0
         n for n in sector_nodes
         if not (use_mems_gating and n["dirty_flag"])
     ]
+    n_act = max(1, len(active_nodes))
 
     pattern = np.zeros_like(az_grid, dtype=np.complex128)
     for idx, az in enumerate(az_grid):
@@ -169,71 +178,99 @@ def compute_azimuth_pattern(sector_nodes, target_az_deg, target_range_m=30_000.0
         ])
         sum_val = 0.0j
         for n in active_nodes:
-            # True physical path delay using disturbed position
             tau_true = (np.linalg.norm(p_scan - tx_pos) + np.linalg.norm(n["true_pos"] - p_scan)) / C
-            # Stored LUT calibration weight computed from surveyed position
             tau_cal = (np.linalg.norm(p_steer - tx_pos) + np.linalg.norm(n["pos"] - p_steer)) / C
             sum_val += np.exp(-1j * 2.0 * np.pi * FC * (tau_true - tau_cal))
         pattern[idx] = sum_val
 
-    mag_db = 20.0 * np.log10(np.abs(pattern) / max(1, len(sector_nodes)) + 1e-12)
-    return az_grid, mag_db, len(active_nodes)
+    snr_gain_db = 10.0 * np.log10((np.abs(pattern) ** 2) / n_act + 1e-12)
+    return az_grid, snr_gain_db, len(active_nodes)
 
 
-def simulate_range_doppler(sector_nodes, use_mems_gating=True):
+def simulate_range_doppler(sector_nodes, target_az_deg=5.0, target_range_m=30_000.0, use_mems_gating=True):
     """
-    Simulates a 64-pulse, 20 MHz LFM chirp coherent processing interval (CPI)
-    for a 0.25 m^2 target at 30 km moving at 120 m/s radial velocity.
+    Simulates a 64-pulse, 20 MHz LFM chirp CPI with 10 kHz PRF (unambiguous
+    radial velocity +/- 62.5 m/s at 12 GHz) and calibrated unclipped SNR.
     """
-    bw = 20.0e6            # 20 MHz chirp bandwidth (7.5 m range resolution)
-    fs = 25.0e6            # 25 MSPS baseband sampling rate
-    t_pulse = 20.0e-6      # 20 us pulse width
-    pri = 250.0e-6         # 4 kHz PRF (37.5 km unambiguous range)
-    n_pulses = 64          # 64 pulses per dwell (16 ms CPI)
-    n_samples = 512        # Fast-time range window around 30 km
+    bw = 20.0e6             # 20 MHz chirp bandwidth (7.5 m range resolution)
+    fs = 20.0e6             # The Nyquist minimum is 20 MSPS baseband sample rate (7.5 m / bin)
+    # 10 us pulse width (L = 200 samples)
+    # Waveform & Compression Performance :   Time-Bandwidth Product (B * Tp) = 200 (ideal for compression)
+    #                                        Compressed Pulse Width: 50 ns ( 7.5 m range resolution)
+    #                                        Chirp Slope: 2 MHz/us
+    # Range & Timing Constraints :  Minimum Detection Range (Blind Zone): 1.5 km
+    # Doppler & Velocity Behavior (at 12 GHz) :  Wavelength: 2.5 cm (0.025 m)
+    #                                            Unambiguous Velocity (with a 10 kHz PRF): ±62.5 m/s
+    t_pulse = 10.0e-6       # 10 us pulse width (L = 200 samples)
+    prf = 10_000.0          # 10 kHz PRF -> v_unamb = +/- 62.5 m/s at 12 GHz
+    pri = 1.0 / prf         # Pulse repetition interval 100 us
+    n_pulses = 64           # 64 pulses per dwell (6.4 ms CPI)
+    n_samples = 512         # 3.84 km fast-time range window centered at 30.0 km
+
+    dr = C / (2.0 * fs)     # 7.495 m per range bin
+    range_start_m = target_range_m - (n_samples // 2) * dr
+    range_axis_km = (range_start_m + np.arange(n_samples) * dr) / 1000.0
+
+    v_unamb = LAMBDA * prf / 4.0  # +/- 62.46 m/s
+    vel_axis_ms = np.linspace(-v_unamb, v_unamb, n_pulses, endpoint=False)
 
     t_fast = np.arange(int(t_pulse * fs)) / fs
     chirp_rate = bw / t_pulse
     ref_chirp = np.exp(1j * np.pi * chirp_rate * (t_fast - t_pulse / 2.0) ** 2)
     ref_fft = np.conj(np.fft.fft(ref_chirp, n=n_samples))
 
-    target_bin = 220       # Target range bin (~30 km)
-    target_vel = 115.0     # Target bistatic velocity (m/s)
+    target_bin = n_samples // 2  # Exactly 30.00 km target range
+    target_vel = 28.0            # +28.0 m/s taget radial velocity (well inside +/- 62.5 m/s)
     fd_target = 2.0 * target_vel / LAMBDA
+
+    # Transmitter position
+    tx_pos = np.array([-15_000.0, -20_000.0, 50.0])
+    steer_rad = np.deg2rad(target_az_deg)
+    p_target = np.array([
+        target_range_m * np.sin(steer_rad),
+        target_range_m * np.cos(steer_rad),
+        1000.0
+    ])
 
     active_nodes = [
         n for n in sector_nodes
         if not (use_mems_gating and n["dirty_flag"])
     ]
+    n_act = max(1, len(active_nodes))
 
-    # Phase alignment quality factor across active nodes
+    # Exact bistatic path projection phase alignment across active nodes
     coherent_sum_factor = 0.0j
     for n in active_nodes:
-        pos_err = np.linalg.norm(n["true_pos"] - n["pos"])
-        phase_err = 2.0 * np.pi * (pos_err / LAMBDA)
-        coherent_sum_factor += np.exp(1j * phase_err)
+        tau_true = (np.linalg.norm(p_target - tx_pos) + np.linalg.norm(n["true_pos"] - p_target)) / C
+        tau_cal = (np.linalg.norm(p_target - tx_pos) + np.linalg.norm(n["pos"] - p_target)) / C
+        coherent_sum_factor += np.exp(-1j * 2.0 * np.pi * FC * (tau_true - tau_cal))
 
+    # Calibrated single-node amplitude so coherent 15-node peak sits at ~19 dB SNR
+    single_node_amp = 0.022
     rng = np.random.default_rng(7)
     rd_cube = np.zeros((n_pulses, n_samples), dtype=np.complex128)
+    L = len(ref_chirp)
 
     for m in range(n_pulses):
         slow_phase = np.exp(1j * 2.0 * np.pi * fd_target * m * pri)
         echo = np.zeros(n_samples, dtype=np.complex128)
-        L = len(ref_chirp)
         if target_bin + L < n_samples:
-            echo[target_bin:target_bin + L] = 0.35 * coherent_sum_factor * slow_phase * ref_chirp
+            echo[target_bin:target_bin + L] = single_node_amp * coherent_sum_factor * slow_phase * ref_chirp
         # Uncorrelated receiver thermal noise scales with sqrt(N_active)
-        noise = (rng.normal(0, 1.0, n_samples) + 1j * rng.normal(0, 1.0, n_samples)) * np.sqrt(len(active_nodes))
-        rx_sig = echo + noise
+        noise = (rng.normal(0, 1.0, n_samples) + 1j * rng.normal(0, 1.0, n_samples)) * np.sqrt(n_act / 2.0)
         # Matched filter pulse compression
-        rd_cube[m, :] = np.fft.ifft(np.fft.fft(rx_sig) * ref_fft)
+        rd_cube[m, :] = np.fft.ifft(np.fft.fft(echo + noise) * ref_fft)
 
     # Doppler FFT with Hann window
     win = np.hanning(n_pulses)[:, None]
     rd_map = np.fft.fftshift(np.fft.fft(rd_cube * win, axis=0), axes=0)
-    rd_db = 20.0 * np.log10(np.abs(rd_map) + 1e-9)
-    rd_db -= np.max(rd_db)
-    return rd_db
+    rd_power = np.abs(rd_map) ** 2
+    noise_floor = np.median(rd_power)
+    rd_snr_db = 10.0 * np.log10(rd_power / (noise_floor + 1e-18) + 1e-12)
+    peak_snr_db = float(np.max(rd_snr_db))
+    doppler_cut_db = rd_snr_db[:, target_bin]
+
+    return range_axis_km, vel_axis_ms, rd_snr_db, doppler_cut_db, peak_snr_db
 
 
 # ==============================================================================
@@ -250,37 +287,59 @@ if __name__ == "__main__":
     print(f"[INFO] Sector (+{TARGET_AZ} deg) contains {len(sector_set)} terminals; "
           f"{dirty_count} flagged DIRTY by MEMS accelerometer (>0.5 mm shift).")
 
-    # 1. Azimuth Pattern Comparison
+    # 1. Azimuth Beam Pattern Comparison
     az, pat_gated, n_clean = compute_azimuth_pattern(sector_set, TARGET_AZ, use_mems_gating=True)
     _, pat_ungated, n_all = compute_azimuth_pattern(sector_set, TARGET_AZ, use_mems_gating=False)
 
-    plt.figure(figsize=(10, 4.8))
-    plt.plot(az, pat_gated, label=f"MEMS-Gated Coherent Sum ({n_clean} clean nodes)", linewidth=1.8)
-    plt.plot(az, pat_ungated, "--", label=f"Uncalibrated / Ungated ({n_all} nodes, {dirty_count} disturbed)", alpha=0.85)
-    plt.axvline(TARGET_AZ, color="gray", linestyle=":", label="Target Azimuth (+5.0 deg)")
-    plt.title("12 GHz Distributed Phased Array: Effect of MEMS Accelerometer Gating")
+    plt.figure(figsize=(10, 4.6))
+    plt.plot(az, pat_gated, label=f"MEMS-Gated Coherent Sum ({n_clean} clean nodes, peak={np.max(pat_gated):.2f} dB)", linewidth=1.8)
+    plt.plot(az, pat_ungated, "--", label=f"Ungated / Disturbed ({n_all} nodes, peak={np.max(pat_ungated):.2f} dB)", alpha=0.85)
+    plt.axvline(TARGET_AZ, color="gray", linestyle=":", label="Target Azimuth (+5.000 deg)")
+    plt.title("12 GHz Distributed Phased Array: Output Array SNR Gain (Main-Lobe Zoom)")
     plt.xlabel("Azimuth Angle (deg)")
-    plt.ylabel("Normalized Coherent Gain (dB)")
-    plt.ylim(-35, 2)
+    plt.ylabel("Output Array SNR Gain (dB)")
+    plt.ylim(-15, 16)
     plt.grid(True, alpha=0.3)
     plt.legend()
     plt.tight_layout()
     plt.savefig("beam_pattern_comparison.png", dpi=150)
 
-    # 2. 2D Bistatic Range-Doppler Map Comparison
-    rd_clean = simulate_range_doppler(sector_set, use_mems_gating=True)
-    rd_dirty = simulate_range_doppler(sector_set, use_mems_gating=False)
+    # 2. Zoomed 2D Bistatic Range-Doppler Maps + 1D Doppler Profile Slice
+    r_km, v_ms, rd_clean, cut_clean, peak_clean = simulate_range_doppler(sector_set, TARGET_AZ, use_mems_gating=True)
+    _, _, rd_dirty, cut_dirty, peak_dirty = simulate_range_doppler(sector_set, TARGET_AZ, use_mems_gating=False)
 
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.8), sharey=True)
-    im0 = axes[0].imshow(rd_clean, aspect="auto", origin="lower", vmin=-45, vmax=0, cmap="viridis")
-    axes[0].set_title(f"MEMS-Gated Range-Doppler ({n_clean} Clean Nodes)")
-    axes[0].set_xlabel("Range Bin (7.5 m / bin around 30 km)")
-    axes[0].set_ylabel("Doppler Bin (64-Pulse CPI)")
+    print(f"[RESULT] Range-Doppler Target Peak SNR: MEMS-Gated = {peak_clean:.2f} dB vs. "
+          f"Ungated = {peak_dirty:.2f} dB (Net Gain = +{peak_clean - peak_dirty:.2f} dB)")
 
-    im1 = axes[1].imshow(rd_dirty, aspect="auto", origin="lower", vmin=-45, vmax=0, cmap="viridis")
-    axes[1].set_title(f"Uncalibrated Range-Doppler ({dirty_count} Disturbed Nodes Included)")
-    axes[1].set_xlabel("Range Bin (7.5 m / bin around 30 km)")
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.6), layout='constrained')
+    extent = [r_km[0], r_km[-1], v_ms[0], v_ms[-1]]
 
-    fig.colorbar(im0, ax=axes.ravel().tolist(), label="Normalized Power (dB)")
+    im0 = axes[0].imshow(rd_clean, aspect="auto", origin="lower", extent=extent, vmin=0, vmax=25, cmap="viridis")
+    axes[0].set_xlim(29.5, 30.5)
+    axes[0].set_ylim(10.0, 45.0)
+    axes[0].set_title(f"MEMS-Gated ({n_clean} Clean Nodes)\nPeak SNR = {peak_clean:.1f} dB")
+    axes[0].set_xlabel("Bistatic Range (km)")
+    axes[0].set_ylabel("Radial Velocity (m/s)")
+
+    im1 = axes[1].imshow(rd_dirty, aspect="auto", origin="lower", extent=extent, vmin=0, vmax=25, cmap="viridis")
+    axes[1].set_xlim(29.5, 30.5)
+    axes[1].set_ylim(10.0, 45.0)
+    axes[1].set_title(f"Ungated ({dirty_count} Disturbed Nodes)\nPeak SNR = {peak_dirty:.1f} dB")
+    axes[1].set_xlabel("Bistatic Range (km)")
+
+    fig.colorbar(im0, ax=axes[:2].ravel().tolist(), label="SNR Above Noise Floor (dB)")
+
+    axes[2].plot(v_ms, cut_clean, label=f"MEMS-Gated ({peak_clean:.1f} dB)", linewidth=1.8)
+    axes[2].plot(v_ms, cut_dirty, "--", label=f"Ungated ({peak_dirty:.1f} dB)", alpha=0.85)
+    axes[2].axvline(28.0, color="gray", linestyle=":", label="True Target (+28.0 m/s)")
+    axes[2].set_xlim(10.0, 45.0)
+    axes[2].set_ylim(-5, 25)
+    axes[2].set_title("1D Doppler Slice at 30.0 km Range Bin")
+    axes[2].set_xlabel("Radial Velocity (m/s)")
+    axes[2].set_ylabel("SNR Above Noise Floor (dB)")
+    axes[2].grid(True, alpha=0.3)
+    axes[2].legend()
+
+    #plt.tight_layout()
     plt.savefig("range_doppler_comparison.png", dpi=150)
     print("[DONE] Saved 'beam_pattern_comparison.png' and 'range_doppler_comparison.png'.")

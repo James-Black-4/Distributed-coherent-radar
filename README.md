@@ -21,9 +21,14 @@ Rather than relying on continuous real-time pilot-tone tracking or complex 3D ba
 
 * `Distributed_Coherent_Radar_Preprint.pdf` — Compiled two-column technical preprint ready for Zenodo / GitHub publication.
 * `distributed_coherent_radar_preprint.tex` — Complete LaTeX source file.
-* `distributed_radar_sim.py` — Python simulation modeling Ku-band ($12\text{ GHz}$) distributed coherent beamforming, 2D Range-Doppler LFM chirp processing, and MEMS accelerometer disturbance gating.
+* `distributed_radar_sim_beamforming.py`  — Python simulation modeling Ku-band ($12\text{ GHz}$) distributed coherent beamforming, 2D Range-Doppler LFM chirp processing, and MEMS accelerometer disturbance gating. Beamforming resuts.
+* `distributed_radar_sim_doppler.py`      — Python bistatic doppler simulation.
+* `distributed_radar_sim_overall_perf.py` — Python overall system performance simulation.
 * `requirements.txt` — Python dependencies.
 * `LICENSE` — MIT License.
+
+Each Python script is an independent application. Run the application using a command like this:
+ python distributed_radar_sim_beamforming.py
 
 ---
 
@@ -66,6 +71,9 @@ If you build upon this architecture or simulation code, please cite:
   author       = {Black, James},
   title        = {Low-Complexity Coherent Multistatic Radar via Picosecond-Synchronized Commercial Phased-Array Terminals and Accelerometer Health Gating},
   year         = {2026},
-  howpublished = {GitHub / Zenodo Preprint}
+  publisher    = {Zenodo},
+  version      = {v1.0.0},
+  doi          = {10.5281/zenodo.24718820},
+  url          = {https://doi.org/10.5281/zenodo.24718819}
 }
 ```
