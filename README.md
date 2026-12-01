@@ -27,9 +27,10 @@ Rather than relying on continuous real-time pilot-tone tracking or complex 3D ba
 * `requirements.txt` — Python dependencies.
 * `LICENSE` — MIT License.
 
-Each Python script is an independent application. Run the application using a command like this:
+Each Python script is an independent application. Run the application using a command like this
+```bash
  python distributed_radar_sim_beamforming.py
-
+```
 ---
 
 ## Mathematical Formulation
@@ -55,7 +56,7 @@ pip install -r requirements.txt
 
 ### 2. Run the Simulation
 ```bash
-distributed_radar_sim_overall_perf.py
+python distributed_radar_sim_overall_perf.py
 ```
 
 On first run, the script generates a sample `nodes_positions.csv` file parameterized by realistic LEO broadband terminal densities (`rural`, `suburban`, or `urban_fringe`), computes directional sector sets, simulates a 64-pulse $20\text{ MHz}$ LFM chirp dwell, and outputs comparative azimuth beam patterns and 2D Range-Doppler maps.
